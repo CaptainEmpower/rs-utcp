@@ -486,6 +486,69 @@ mod tests {
         );
     }
 
+    /// A real peer on loopback answers the offer and one tool call, so the ICE,
+    /// DTLS, SCTP and data channel layers all run.
+    #[tokio::test]
+    async fn call_tool_over_a_data_channel() {
+        use axum::{extract::Json, routing::post, Router};
+
+        async fn answer(Json(offer): Json<Value>) -> Json<Value> {
+            let peer = Arc::new(
+                APIBuilder::new()
+                    .build()
+                    .new_peer_connection(RTCConfiguration::default())
+                    .await
+                    .unwrap(),
+            );
+            // The closure owns the peer, which keeps it alive for the test.
+            let keep = peer.clone();
+            peer.on_data_channel(Box::new(move |channel: Arc<RTCDataChannel>| {
+                let _keep = keep.clone();
+                Box::pin(async move {
+                    let reply = channel.clone();
+                    channel.on_message(Box::new(move |msg: DataChannelMessage| {
+                        let reply = reply.clone();
+                        Box::pin(async move {
+                            let request: Value = serde_json::from_slice(&msg.data).unwrap();
+                            let body = serde_json::to_vec(&serde_json::json!({
+                                "result": { "echo": request }
+                            }))
+                            .unwrap();
+                            reply.send(&body.into()).await.unwrap();
+                        })
+                    }));
+                })
+            }));
+            let sdp = offer["sdp"].as_str().unwrap().to_string();
+            peer.set_remote_description(RTCSessionDescription::offer(sdp).unwrap())
+                .await
+                .unwrap();
+            let answer = peer.create_answer(None).await.unwrap();
+            let mut gathered = peer.gathering_complete_promise().await;
+            peer.set_local_description(answer).await.unwrap();
+            let _ = gathered.recv().await;
+            let sdp = peer.local_description().await.unwrap().sdp;
+            Json(serde_json::json!({ "type": "answer", "sdp": sdp }))
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let app = Router::new().route("/", post(answer));
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let mut prov = WebRtcProvider::new("peer".to_string(), format!("http://{addr}/"), None);
+        prov.ice_servers.clear(); // loopback needs no STUN server
+        let mut args = HashMap::new();
+        args.insert("msg".to_string(), Value::String("hi".to_string()));
+        let value = WebRtcTransport::new()
+            .call_tool("echo", args, &prov)
+            .await
+            .expect("call over WebRTC");
+        assert_eq!(value["echo"]["params"]["args"]["msg"], "hi", "{value}");
+    }
+
     #[test]
     fn test_transport_implements_trait() {
         fn assert_client_transport<T: ClientTransport>() {}

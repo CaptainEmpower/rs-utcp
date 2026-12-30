@@ -275,8 +275,8 @@ impl McpTransport {
         prov: &McpProvider,
         params: Value,
     ) -> Result<Box<dyn StreamResult>> {
-        use eventsource_stream::Eventsource;
         use futures::StreamExt;
+        use sse_stream::SseByteStream;
 
         let url = prov
             .url
@@ -322,13 +322,18 @@ impl McpTransport {
         // Spawn a task to read SSE events
         tokio::spawn(async move {
             let byte_stream = response.bytes_stream();
-            let mut event_stream = byte_stream.eventsource();
+            let mut event_stream = SseByteStream::new(byte_stream);
 
             while let Some(event_result) = event_stream.next().await {
                 match event_result {
                     Ok(event) => {
+                        // An event without data (a comment or a bare id) is
+                        // not a message.
+                        let Some(data) = event.data else {
+                            continue;
+                        };
                         // Parse the event data as JSON
-                        match serde_json::from_str::<Value>(&event.data) {
+                        match serde_json::from_str::<Value>(&data) {
                             Ok(value) => {
                                 if tx.send(Ok(value)).await.is_err() {
                                     break; // Receiver dropped
@@ -649,12 +654,18 @@ mod tests {
             );
 
             let stream = tokio_stream::iter(vec![
-                Ok::<_, std::convert::Infallible>(Bytes::from_static(b"data: {\"idx\":1}\n\n")),
+                // A leading byte order mark panicked eventsource-stream
+                // (RUSTSEC-2026-0733); unknown fields and events without data
+                // are not messages.
+                Ok::<_, std::convert::Infallible>(Bytes::from_static(
+                    b"\xEF\xBB\xBFdata: {\"idx\":1}\n\n",
+                )),
+                Ok(Bytes::from_static(b": ping\n\nid: 7\n\nother: x\n")),
                 Ok(Bytes::from_static(b"data: {\"idx\":2}\n\n")),
             ]);
             (
                 [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
-                axum::body::boxed(axum::body::Body::wrap_stream(stream)),
+                axum::body::Body::from_stream(stream),
             )
         }
 
@@ -664,11 +675,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::Server::from_tcp(listener)
-                .unwrap()
-                .serve(app.into_make_service())
-                .await
-                .unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
         });
 
         let prov = McpProvider {

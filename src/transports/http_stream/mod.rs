@@ -323,7 +323,7 @@ mod tests {
             ];
             Response::builder()
                 .header("content-type", "application/json")
-                .body(Body::wrap_stream(tokio_stream::iter(chunks)))
+                .body(Body::from_stream(tokio_stream::iter(chunks)))
                 .unwrap()
         }
 
@@ -333,11 +333,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::Server::from_tcp(listener)
-                .unwrap()
-                .serve(app.into_make_service())
-                .await
-                .unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
         });
 
         let base_url = format!("http://{}", addr);
@@ -395,11 +393,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::Server::from_tcp(listener)
-                .unwrap()
-                .serve(app.into_make_service())
-                .await
-                .unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
         });
 
         let base_url = format!("http://{}", addr);

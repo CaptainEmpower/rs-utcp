@@ -431,7 +431,7 @@ mod tests {
 
             Response::builder()
                 .header("content-type", "text/event-stream")
-                .body(Body::wrap_stream(stream))
+                .body(Body::from_stream(stream))
                 .unwrap()
         }
 
@@ -441,11 +441,9 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
-            axum::Server::from_tcp(listener)
-                .unwrap()
-                .serve(app.into_make_service())
-                .await
-                .unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
         });
 
         let prov = SseProvider {

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `native-tls` (default) and `rustls-tls` features choose the TLS backend for HTTPS requests
+
+### Fixed
+- **Vulnerable dependencies** - `tonic` 0.11 → 0.14, `prost` 0.12 → 0.14, `reqwest` 0.11 → 0.12 and `webrtc` 0.14 → 0.17, whose trees held advisories in `rustls` 0.22, `rustls-webpki` 0.102, `h2` 0.3 and `crypto-bigint` 0.5
+- **MCP streaming** - `sse-stream` replaces `eventsource-stream`, which panics on a stream that starts with a byte order mark (RUSTSEC-2026-0733)
+
+### Changed
+- The gRPC code is generated into `OUT_DIR`, no longer into `src/`
+
 ## [0.3.2]
 
 ### Fixed
