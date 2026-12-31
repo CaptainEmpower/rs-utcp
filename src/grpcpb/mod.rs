@@ -1,3 +1,3 @@
 pub mod generated {
-    include!("generated/grpcpb.rs");
+    tonic::include_proto!("grpcpb");
 }

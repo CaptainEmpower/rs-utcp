@@ -62,9 +62,8 @@ async fn main() -> Result<()> {
     println!("  - stream_numbers: Streams numbers from 1 to N\n");
 
     let addr_socket: std::net::SocketAddr = addr.parse()?;
-    axum::Server::bind(&addr_socket)
-        .serve(app.into_make_service())
-        .await?;
+    let listener = tokio::net::TcpListener::bind(&addr_socket).await?;
+    axum::serve(listener, app).await?;
 
     Ok(())
 }
